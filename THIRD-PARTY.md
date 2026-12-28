@@ -20,5 +20,7 @@ The framework comes with the text of the GPL, version 2 (`sys/LICENSE`). Its fil
 - **no notice in the file** (21): `build_id.tcl`, `emu_ports.vh`, `f2sdram_safe_terminator.sv`, `gamma_corr.sv`, `i2c.v`, `i2s.v`, `math.sv`, `mcp23009.sv`, `mt32pi.sv`, `osd.v`, `pll_hdmi_adj.vhd`, `scanlines.v`, `shadowmask.sv`, `sigma_delta_dac.v`, `sys.qip`, `sys.tcl`, `sys_analog.tcl`, `sys_dual_sdram.tcl`, `sys_top.sdc`, `sysmem.sv`, `vga_out.sv`
 - **own permissive notice** (1): `ascal.vhd`
 
-For the files without a notice, the license text of the framework is the only statement. Whether that allows use under version 3 is not stated anywhere
-and has not been confirmed by their authors.
+For the files without a notice, the license text of the framework is the only statement. In 2025 a member of the
+MiSTer project wrote in [issue 90 of the framework](https://github.com/MiSTer-devel/Template_MiSTer/issues/90) that its top-level module is under
+"version 2 or later" and that no conflict with version 3 is seen. The comment calls itself not official and does not discuss the files without a notice.
+A confirmation by the authors of these files is still missing.

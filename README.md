@@ -34,6 +34,9 @@ The core has its own name and its own folder. It can be installed next to the ex
 
 Cartridges up to 16 MB work. No boot ROM is needed for cartridges.
 
+If a cartridge file cannot start, the core says so on the screen: the file is larger than 16 MB, or its start address is missing or lies outside
+the file. A file that was cut off further back can still start and fail later. If a game crashes, check the size of the file first.
+
 ## Homebrew and games you built yourself
 
 A `.j64` file that you built with a homebrew kit is used like any other cartridge: copy it to `games/AtariJaguar/` and load it.
@@ -67,6 +70,17 @@ D-pad, A, B, C, Option, Pause, and the keypad 0 to 9, `*` and `#`. Define them i
 ## Saving
 
 Cartridges with an EEPROM save to `saves/AtariJaguar/`.
+
+## Not tested yet
+
+- **Other SDRAM modules:** the core has run on one MiSTer with one module. Modules with 32 and 64 MB were checked in simulation only, 128 MB not at all.
+  At power-on the core makes a short memory test. If it fails, you see "SDRAM TEST FAILED". The test finds a missing, too small or badly seated
+  module, but not a module that fails only now and then.
+- **Sound under heavy load:** when Jerry plays sound while Tom, the blitter and the 68000 use the bus at the same time, the timing has not been compared
+  with the console in every case. If you hear crackling or wrong speed, please report it.
+- **Cold start and controls with this version:** starting right after power-on, the joypad and loading a saved game have not been checked by hand with
+  this version. If you see "SDRAM TEST FAILED" although your module works with other cores, please report it.
+- **Region and Speed Display** switched in the menu while a game runs.
 
 ## Known limits
 

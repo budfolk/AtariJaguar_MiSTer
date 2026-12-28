@@ -27,9 +27,12 @@ module lader(
     output reg        l_ref, l_rom,
     output reg [23:3] l_a,
     output reg  [7:0] l_be,
-    output reg [63:0] l_d
+    output reg [63:0] l_d,
+    output            l_rd,                       // Auftrag ist ein Lesen (Speicherprobe)
+    input      [63:0] s_rdata,
+    output reg        fehl                        // Speicherprobe gescheitert: der Jaguar bleibt stehen (notbild.v)
 );
-    localparam WARTE = 3'd0, LADEN = 3'd1, LEEREN = 3'd2, CODE = 3'd3, ENDE = 3'd4, LAUF = 3'd5;
+    localparam WARTE = 3'd0, LADEN = 3'd1, LEEREN = 3'd2, CODE = 3'd3, ENDE = 3'd4, LAUF = 3'd5, FUELL = 3'd6, PROBE = 3'd7;
     reg   [2:0] st;
     reg   [7:0] w;                                // Wartezeit, bis alte Auftraege sicher fertig sind
     reg  [17:0] n;
@@ -40,18 +43,37 @@ module lader(
     reg         le;                               // zweiter Durchgang beim Leeren: Bank 14 fuer den leeren Schacht
     reg         sn;                               // Scheibe gewechselt: neu starten
     reg  [23:0] bl;                               // letzte Adresse von boot.rom
-    wire        los = cds ? cd_an & bios : da;    // es gibt etwas zu starten
+    // Modul: groesste Adresse und Einsprung ($800404). Ein Einsprung ausserhalb der Datei kann nicht gehen: Datei unvollstaendig oder kein Modul
+    reg  [23:0] ml;
+    reg  [31:0] ei;
+    reg         zg;                               // Datei ueber 16 MB
+    wire [23:0] eo = ei[23:0] - 24'h800000;
+    wire        eg = ei[31:24] == 8'd0 & ei[23] & ei[23:21] != 3'd7 & ~ei[0] & eo <= ml;
+    wire        los = cds ? cd_an & bios : da & eg & ~zg;    // es gibt etwas zu starten
+    // Speicherprobe, einmal nach dem Einschalten: an jede Adressleitung einzeln ein eigenes Muster, alle zurueck, dann umgekehrt
+    reg         gp, ps, pl, pv;                   // geprobt / Durchgang / lesen / Wert unterwegs
+    reg   [5:0] pk;
+    reg  [15:0] pw;
+    reg  [63:0] pq;
+    reg         pt;
+    wire        prom = pk >= 6'd19;
+    wire [15:0] pm = {pk, ~pk, 4'h5} ^ {16{ps}};
+    wire [63:0] pd = {pm, pm ^ 16'h0F01, pm ^ 16'h3302, pm ^ 16'h5504};
     assign gross = gr & ~cds;
-    assign mld = ~cds ? 3'd0 : s_falsch ? 3'd4 : bweg ? 3'd3 : bfalsch ? 3'd2 : ~bios ? 3'd1 : 3'd0;
-    reg         l_tgl, off, d_o;
-    assign m_tgl = halt ? l_tgl : j_tgl ^ off;    // der Reset setzt j_tgl zurueck: das darf kein Auftrag sein
+    assign mld = fehl ? 3'd5 : ~cds ? (~da ? 3'd0 : zg ? 3'd7 : ~eg ? 3'd6 : 3'd0) : s_falsch ? 3'd4 : bweg ? 3'd3 : bfalsch ? 3'd2 : ~bios ? 3'd1 : 3'd0;
+    // Nur ein Gatter vor der SDRAM-Steuerung (106 MHz): Auftraege des Laders drehen x. Der Reset setzt j_tgl einen Takt nach halt zurueck;
+    // das darf kein Auftrag sein, deshalb uebernimmt x den Stand im selben Takt
+    reg         x, d_o;
+    assign m_tgl = j_tgl ^ x;
+
+    assign l_rd = st == PROBE & pv & ~l_ref;
 
     // Kurze Schlange fuer die Worte der Datei
     reg  [38:0] f[0:15];
     reg   [3:0] fi, fo;
     wire  [3:0] fn = fi - fo;
     wire [38:0] fq = f[fo];
-    assign d_wait = d_on & (st != LADEN | fn[3]);
+    assign d_wait = d_on & ~fehl & (st != LADEN | fn[3]);
     always @(posedge clk) if (d_wr) f[fi] <= {d_b ? {4'hF, d_a[19:1]} : d_a[23:1], d_d[7:0], d_d[15:8]};
 
     // Startcode, je Phrase ein Befehl "move.w #Wert,$F000xx"; Werte wie nach dem Boot-ROM (NTSC);
@@ -74,35 +96,59 @@ module lader(
 
     reg   [1:0] bu;                               // naechster Auftrag fruehestens nach 4 Takten
     reg   [7:0] rt;
+    reg  [23:3] fa;
     reg         rf;                               // Auffrischen faellig (alle 200 Takte zwei am Chip)
     always @(posedge clk) begin
         if (bu != 2'd0) bu <= bu - 2'd1;
         if (rt == 8'd0) begin rt <= 8'd199; rf <= 1; end else rt <= rt - 8'd1;
-        if (halt) off <= l_tgl; else l_tgl <= m_tgl;
+        if (halt & st == WARTE) x <= x ^ j_tgl;
         d_o <= d_on; b_o <= d_on & d_b;                      // d_b faellt zugleich mit d_on
         if (halt & st == LADEN) ntsc <= ~pal;
-        if (d_on & ~d_o & ~d_b) begin gr <= 0; cds <= 0; end
+        if (d_on & ~d_o & ~d_b) begin gr <= 0; cds <= 0; zg <= 0; end
+        if (d_wr & ~d_b) begin
+            if (d_a[26:1] == 26'd0) begin ml <= 24'd1; ei <= 0; end
+            else if (d_a[26:24] == 3'd0) ml <= {d_a[23:1], 1'b1}; else zg <= 1;
+            if (d_a[26:1] == 26'h202) ei[31:16] <= {d_d[7:0], d_d[15:8]};
+            if (d_a[26:1] == 26'h203) ei[15:0]  <= {d_d[7:0], d_d[15:8]};
+        end
+        pt <= pv & bu == 2'd0; pq <= s_rdata ^ {pw, pw ^ 16'h0F01, pw ^ 16'h3302, pw ^ 16'h5504};
+        if (pt & |pq) fehl <= 1;
+        if (bu == 2'd0) pv <= 0;
         if (d_wr & d_b & d_a[26:20] == 7'd0) begin fi <= fi + 4'd1; bl <= d_a[23:0]; end
         if (d_wr & d_b) bl <= d_a[23:0];
         if (b_o & ~d_on) begin bios <= bl == 24'h03FFFE; bfalsch <= bl != 24'h03FFFE; bweg <= 0; end               // 256 KB
         if (s_neu) begin sn <= cds | cd_an | s_falsch; cds <= cd_an | s_falsch; end
         if (d_wr & ~d_b & d_a[26:24] == 3'd0) begin fi <= fi + 4'd1; neu <= 1; if (d_a[23:20] >= 4'd6) gr <= 1; if (d_a[23:20] == 4'hF) begin bios <= 0; bweg <= bios | bweg; end end        // hoechstens 16 MB
         case (st)
-            WARTE: if (~ready) w <= 0; else begin w <= w + 8'd1; if (w == 8'd255) st <= LADEN; end
+            WARTE: if (~ready) w <= 0; else begin w <= w + 8'd1; if (w == 8'd255) begin st <= gp ? LADEN : PROBE; pk <= 0; ps <= 0; pl <= 0; end end
             LAUF:  begin rf <= 0; if (d_on | reset | sn) begin sn <= 0; halt <= 1; w <= 0; neu <= 0; st <= WARTE; end end
             default: if (bu == 2'd0) begin
-                if (rf) begin rf <= 0; l_tgl <= ~l_tgl; l_ref <= 1; l_rom <= 0; l_a <= 21'd1; bu <= 2'd3; end
+                if (rf) begin rf <= 0; x <= ~x; l_ref <= 1; l_rom <= 0; l_a <= 21'd1; bu <= 2'd3; end
+                else if (st == PROBE) begin
+                    // nach dem letzten Muster eine Runde warten, bis der letzte Vergleich da ist; bei einem Fehler hier bleiben
+                    if (gp) begin if (~fehl & ~pv & ~pt) st <= LADEN; end
+                    else begin
+                        l_ref <= 0; l_rom <= prom; l_be <= 8'hFF; l_d <= pd; x <= ~x; bu <= 2'd3; pw <= pm; pv <= pl;
+                        l_a <= prom ? 21'd1 << (pk - 6'd19) : pk == 6'd18 ? 21'd0 : 21'd1 << pk;
+                        pk <= pk + 6'd1; if (pk == 6'd40) begin pk <= 0; pl <= ~pl; if (pl) begin ps <= 1; gp <= ps; end end
+                    end
+                end
                 else if (st == LADEN) begin
                     l_ref <= 0; l_rom <= 1; l_a <= {~fq[38], fq[37:18]}; l_be <= 8'hC0 >> {fq[17:16], 1'b0}; l_d <= {4{fq[15:0]}};
-                    if (fi != fo) begin fo <= fo + 4'd1; l_tgl <= ~l_tgl; bu <= 2'd3; end
-                    else if (~d_on & ~d_wr & ~reset) begin da <= da | neu; n <= 0; le <= 0; sn <= s_neu; st <= LEEREN; end
+                    if (fi != fo) begin fo <= fo + 4'd1; x <= ~x; bu <= 2'd3; end
+                    else if (~d_on & ~d_wr & ~reset) begin da <= da | neu; n <= 0; le <= 0; sn <= s_neu; fa <= ml[23:3] + 21'd1; st <= neu & ~gr ? FUELL : LEEREN; end
                 end else if (d_on | reset | sn) st <= LADEN;
+                // hinter der Datei bis 6 MB $FF: sonst laege dort noch das vorige Modul
+                else if (st == FUELL) begin
+                    if (fa[23:20] >= 4'd6) st <= LEEREN;
+                    else begin l_ref <= 0; l_rom <= 1; l_a <= {~fa[23], fa[22:3]}; l_be <= 8'hFF; l_d <= {64{1'b1}}; x <= ~x; bu <= 2'd3; fa <= fa + 21'd1; end
+                end
                 else if (st == LEEREN) begin
-                    l_ref <= 0; l_rom <= le; l_a <= le ? {4'h6, n[16:0]} : {3'd0, n}; l_be <= 8'hFF; l_d <= {64{le}}; l_tgl <= ~l_tgl; bu <= 2'd3;
+                    l_ref <= 0; l_rom <= le; l_a <= le ? {4'h6, n[16:0]} : {3'd0, n}; l_be <= 8'hFF; l_d <= {64{le}}; x <= ~x; bu <= 2'd3;
                     n <= n + 18'd1; if (&n) begin le <= cds & ~le; if (~cds | le) st <= CODE; end
                     if (le & gr) da <= 0;                     // ein grosses Modul kann dort gelegen haben
                 end else if (st == CODE) begin
-                    l_ref <= 0; l_rom <= 0; l_be <= 8'hFF; l_tgl <= ~l_tgl; bu <= 2'd3; n <= n + 18'd1;
+                    l_ref <= 0; l_rom <= 0; l_be <= 8'hFF; x <= ~x; bu <= 2'd3; n <= n + 18'd1;
                     l_a <= 21'h7C0 + {16'd0, n[4:0]};                               // ab $3E00
                     l_d <= {16'h33FC, r[15:0], 24'h00F000, r[23:16]};
                     case (n[4:0])
@@ -117,6 +163,6 @@ module lader(
                 end else begin w <= w + 8'd1; if (w == 8'd15 & wart) w <= w; else if (w == 8'd15) begin st <= LAUF; halt <= 0; end end
             end
         endcase
-        if (~an) begin gr <= 0; cds <= 0; bios <= 0; bfalsch <= 0; bweg <= 0; sn <= 0; bl <= 0; b_o <= 0; le <= 0; ntsc <= 1; d_o <= 0; st <= WARTE; w <= 0; halt <= 1; l_tgl <= 0; off <= 0; fi <= 0; fo <= 0; neu <= 0; da <= 0; bu <= 0; rf <= 0; rt <= 0; end
+        if (~an) begin gp <= 0; fehl <= 0; pv <= 0; pt <= 0; zg <= 0; ml <= 0; ei <= 0; gr <= 0; cds <= 0; bios <= 0; bfalsch <= 0; bweg <= 0; sn <= 0; bl <= 0; b_o <= 0; le <= 0; ntsc <= 1; d_o <= 0; st <= WARTE; w <= 0; halt <= 1; x <= 0; fi <= 0; fo <= 0; neu <= 0; da <= 0; bu <= 0; rf <= 0; rt <= 0; end
     end
 endmodule

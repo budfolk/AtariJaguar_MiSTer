@@ -44,6 +44,7 @@ module kern(
     wire        j_tgl, j_we, j_ref, j_rom, j_hit, l_ref, l_rom;
     wire        s_neu, s_falsch, cds;
     wire  [2:0] mld;
+    wire        l_rd, fehl;
     wire        cd_an, z_neu, z_pop, z_da;
     wire  [7:0] t_a;
     wire [31:0] t_q, z_d;
@@ -75,8 +76,18 @@ module kern(
     wire  [7:0] j_be, l_be;
     wire [63:0] j_d, l_d;
     lader lader(.clk(clk), .an(an), .reset(reset | neustart), .wart(wart), .ready(ready), .d_on(d_on), .d_wr(d_wr), .d_a(d_a), .d_d(d_d), .d_wait(d_wait), .d_b(d_b), .s_neu(s_neu), .s_falsch(s_falsch), .cd_an(cd_an), .cds(cds), .mld(mld), .pal(pal), .ntsc(ntsc), .gross(gross), .halt(halt),
-        .j_tgl(j_tgl), .m_tgl(c_tgl), .l_ref(l_ref), .l_rom(l_rom), .l_a(l_a), .l_be(l_be), .l_d(l_d));
-    assign c_we  = halt ? ~l_ref : j_we;
+        .j_tgl(j_tgl), .m_tgl(c_tgl), .l_ref(l_ref), .l_rom(l_rom), .l_a(l_a), .l_be(l_be), .l_d(l_d), .l_rd(l_rd), .s_rdata(s_rdata), .fehl(fehl));
+    // Ohne brauchbares SDRAM laeuft kein Startcode, der die Bildregister setzt: dann kommt der Bildtakt von notbild
+    wire        n_ce, n_hb, n_vb, n_hs, n_vs, t_ce, t_hb, t_vb, t_hs, t_vs;
+    wire  [7:0] tr, tg, tb;
+    notbild notbild(.clk(clk), .an(an), .ce(n_ce), .hblank(n_hb), .vblank(n_vb), .hs(n_hs), .vs(n_vs));
+    assign ce_all = fehl ? n_ce : t_ce;
+    assign hblank = fehl ? n_hb : t_hb;
+    assign vblank = fehl ? n_vb : t_vb;
+    assign hs     = fehl ? n_hs : t_hs;
+    assign vs     = fehl ? n_vs : t_vs;
+    assign {jr, jg, jb} = fehl ? 24'h000060 : {tr, tg, tb};
+    assign c_we  = halt ? ~l_ref & ~l_rd : j_we;
     assign c_ref = halt ? l_ref  : j_ref;
     assign c_rom = halt ? l_rom  : j_rom;
     assign c_hit = ~halt & j_hit;
@@ -87,6 +98,6 @@ module kern(
     pult p1(.j(joy0 | taste), .p(pad1));
     pult p2(.j(joy1), .p(pad2));
     jaguar jag(.clk(clk), .reset(halt), .gross(gross), .cds(cds), .cd_an(cd_an), .t_a(t_a), .t_q(t_q), .z_neu(z_neu), .z_pop(z_pop), .z_lba(z_lba), .z_da(z_da), .z_d(z_d), .ready(ready), .c_tgl(j_tgl), .c_we(j_we), .c_ref(j_ref), .c_rom(j_rom), .c_hit(j_hit), .c_a(j_a), .c_be(j_be),
-        .c_d(j_d), .s_rdata(s_rdata), .ce_all(ce_all), .ce_pix(), .de(), .hblank(hblank), .vblank(vblank), .hs(hs), .vs(vs), .r(jr), .g(jg), .b(jb),
+        .c_d(j_d), .s_rdata(s_rdata), .ce_all(t_ce), .ce_pix(), .de(), .hblank(t_hb), .vblank(t_vb), .hs(t_hs), .vs(t_vs), .r(tr), .g(tg), .b(tb),
         .snd_l(snd_l), .snd_r(snd_r), .snd_e(snd_e), .mute(mute), .pad1(pad1), .pad2(pad2), .ntsc(ntsc), .e_neu(e_neu), .e_we(e_we), .e_a(e_a), .e_d(e_d), .e_q(e_q), .p_w(p_w), .p_a(p_a), .p_d(p_d), .sig(sig), .q_req(q_req), .q_we(q_we), .q_a(q_a), .q_be(q_be), .q_d(q_d), .q_fertig(q_fertig), .q_q(q_q), .jx_e(), .jx_we(), .jx_a(), .jx_d());
 endmodule
